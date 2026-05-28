@@ -1,0 +1,60 @@
+#!/bin/bash
+#
+# nosleep — keep this Mac fully awake and unlocked.
+#
+# macOS treats four pause/lock mechanisms as INDEPENDENT systems:
+#   1) System sleep        — pmset disablesleep
+#   2) Display sleep       — pmset displaysleep
+#   3) Screensaver         — com.apple.screensaver idleTime  (per-host pref)
+#   4) Lock on screensaver — com.apple.screensaver askForPassword
+# Toggling only pmset leaves #3 and #4 active, which is why closing the lid
+# for >10min reopened to a locked screen. This script disables all four
+# while running and restores them on exit.
+#
+# NOT handled here: the modern lock-screen system (Ventura+) that locks on
+# lid close. Disable that once via System Settings → Lock Screen, or:
+#   sysadminctl -screenLock off -password -
+
+# Value to restore the screensaver idle timer to when nosleep exits.
+# Matches the macOS default; adjust if you prefer a different idle delay.
+SAVER_DEFAULT_IDLE=600
+
+# `nosleep off|reset` — restore safe defaults without needing to find the
+# running instance. Useful if a previous run was killed and left things off.
+if [[ "$1" == "reset" || "$1" == "off" ]]; then
+    sudo pmset -a disablesleep 0 displaysleep 10
+    defaults -currentHost write com.apple.screensaver idleTime -int "$SAVER_DEFAULT_IDLE"
+    defaults write com.apple.screensaver askForPassword -int 1
+    echo "Restored: sleep allowed, display 10m, screensaver ${SAVER_DEFAULT_IDLE}s, password lock on."
+    exit 0
+fi
+
+# Restore on any exit path (Ctrl-C, SIGTERM, normal exit) so a crashed or
+# killed nosleep doesn't leave the machine permanently unlocked.
+function cleanup() {
+    echo -e "\nStopping nosleep..."
+    sudo pmset -a disablesleep 0 displaysleep 10
+    defaults -currentHost write com.apple.screensaver idleTime -int "$SAVER_DEFAULT_IDLE"
+    defaults write com.apple.screensaver askForPassword -int 1
+    echo "Settings restored."
+}
+trap cleanup EXIT
+
+echo "Insomnia Mode Active: system, display, and screensaver disabled."
+
+# (1) + (2): system never sleeps; display never blanks (even when lid stays open).
+sudo pmset -a disablesleep 1 displaysleep 0
+
+# (3): idleTime 0 disables the screensaver entirely. -currentHost is required —
+# screensaver prefs live in the per-host domain, not the user-global one.
+defaults -currentHost write com.apple.screensaver idleTime -int 0
+
+# (4): even with the screensaver disabled, set askForPassword=0 as a belt-and-
+# suspenders measure so any stray screensaver trigger (Hot Corner, manual
+# invocation, etc.) doesn't lock the session while nosleep is active.
+defaults write com.apple.screensaver askForPassword -int 0
+
+# Park the script so the EXIT trap stays armed. Ctrl-C to stop.
+while true; do
+    sleep 3600
+done
